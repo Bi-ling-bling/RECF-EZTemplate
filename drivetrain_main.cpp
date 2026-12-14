@@ -3,24 +3,14 @@
 #include <cstdint>
 #include <cstdlib>
 
-// ------------------------------------------------------------
-// DRIVE TRAIN CONFIGURATION
-// Four drive motors total: two on the left and two on the right.
-//
-// V5 Smart Ports:
-//   Left side:  ports 1 and 2
-//   Right side: ports 3 and 4
-//
-// A negative motor port reverses that motor in EZ-Template.
-// The right side is reversed to match the original configuration.
-// ------------------------------------------------------------
-
+// 66 W tank drive with three 11 W blue motors per side.
+// Negative ports reverse the mirrored right side.
 ez::Drive chassis(
-    {1, 2},       // Left drive motors
-    {-3, -4},     // Right drive motors
-    0,            // No IMU fitted (0 is outside the V5 Smart Port range)
-    3.25,         // Wheel diameter in inches (verify your actual wheel size)
-    120           // Wheel RPM (verify cartridge and gearing)
+    {1, 2, 8},
+    {-3, -4, -9},
+    0,     // No IMU
+    3.25,  // Wheel diameter in inches
+    600    // Blue cartridge RPM, assuming 1:1 external gearing
 );
 
 // Defined in autons.cpp. This only sets the EZ-Template PID constants.
@@ -39,8 +29,9 @@ bool autonomous_movement_allowed() {
 
 namespace {
 
-pros::Motor claw_motor(7, pros::MotorGearset::green);
-// The lift motors are mounted opposite each other.
+// 11 W ratchet claw. The ratchet holds when motor power is off.
+pros::Motor claw_motor(7, pros::MotorGearset::blue);
+// 22 W cascade lift with mirrored motors.
 pros::MotorGroup lift_motors({5, -6}, pros::MotorGearset::blue);
 
 constexpr int claw_open_power = 40;
@@ -49,20 +40,17 @@ constexpr std::uint32_t claw_open_time_ms = 500;
 
 void control_drive(pros::Controller& controller) {
     constexpr int joystick_deadband = 5;
-    const int throttle = controller.get_analog(pros::E_CONTROLLER_ANALOG_LEFT_Y);
-    const int turn = controller.get_analog(pros::E_CONTROLLER_ANALOG_RIGHT_X);
+    const int left = controller.get_analog(pros::E_CONTROLLER_ANALOG_LEFT_Y);
+    const int right = controller.get_analog(pros::E_CONTROLLER_ANALOG_RIGHT_Y);
 
-    if (throttle == PROS_ERR || turn == PROS_ERR) {
+    if (left == PROS_ERR || right == PROS_ERR) {
         chassis.drive_set(0, 0);
-    } else if (std::abs(turn) > joystick_deadband) {
-        const int power = static_cast<int>(chassis.opcontrol_curve_right(turn));
-        chassis.drive_set(-power, power);
-    } else {
-        const int power = std::abs(throttle) <= joystick_deadband
-            ? 0
-            : static_cast<int>(chassis.opcontrol_curve_left(throttle));
-        chassis.drive_set(power, power);
+        return;
     }
+
+    chassis.drive_set(
+        std::abs(left) <= joystick_deadband ? 0 : static_cast<int>(chassis.opcontrol_curve_left(left)),
+        std::abs(right) <= joystick_deadband ? 0 : static_cast<int>(chassis.opcontrol_curve_right(right)));
 }
 
 class ClawControl {
@@ -128,6 +116,8 @@ void initialize() {
     // Allow PROS devices to initialize.
     pros::delay(500);
 
+    for (auto& motor : chassis.left_motors) motor.set_gearing(pros::MotorGearset::blue);
+    for (auto& motor : chassis.right_motors) motor.set_gearing(pros::MotorGearset::blue);
     lift_motors.set_brake_mode_all(pros::MotorBrake::hold);
 
     // A curve value of 0.0 gives a linear joystick response.
